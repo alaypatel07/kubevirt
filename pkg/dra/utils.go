@@ -46,21 +46,44 @@ func IsHostDeviceDRA(hd v1.HostDevice) bool {
 // KEP-5304 defines the in-container directory layout for DRA device metadata files.
 // See: kubernetes/enhancements#5304, k8s.io/dynamic-resource-allocation/api/metadata
 const (
-	DefaultMetadataBasePath      = "/var/run/kubernetes.io/dra-device-attributes"
+	metadataBasePath             = "/var/run/kubernetes.io/dra-device-attributes"
 	resourceClaimsSubdir         = "resourceclaims"
 	resourceClaimTemplatesSubdir = "resourceclaimtemplates"
 	metadataFileSuffix           = "-metadata.json"
 )
 
+// MetadataReader reads the KEP-5304 device metadata of one request of a
+// ResourceClaim.
+type MetadataReader interface {
+	// ReadResourceClaimMetadata reads the metadata of a directly referenced
+	// ResourceClaim, by its name.
+	ReadResourceClaimMetadata(claimName, requestName string) (*metadata.DeviceMetadata, error)
+	// ReadResourceClaimTemplateMetadata reads the metadata of a claim created
+	// from a ResourceClaimTemplate, by its pod-local claim name.
+	ReadResourceClaimTemplateMetadata(podClaimName, requestName string) (*metadata.DeviceMetadata, error)
+}
+
+// ContainerMetadataReader reads the metadata files that the kubelet mounts
+// into the container under /var/run/kubernetes.io/dra-device-attributes.
+type ContainerMetadataReader struct{}
+
+func (ContainerMetadataReader) ReadResourceClaimMetadata(claimName, requestName string) (*metadata.DeviceMetadata, error) {
+	return readResourceClaimMetadata(metadataBasePath, claimName, requestName)
+}
+
+func (ContainerMetadataReader) ReadResourceClaimTemplateMetadata(podClaimName, requestName string) (*metadata.DeviceMetadata, error) {
+	return readResourceClaimTemplateMetadata(metadataBasePath, podClaimName, requestName)
+}
+
 // GetPCIAddressForClaim returns the PCI address for a device in the given claim and request.
-// It lazily reads the KEP-5304 metadata file at lookup time.
+// It reads the KEP-5304 metadata through reader at lookup time.
 func GetPCIAddressForClaim(
-	basePath string,
+	reader MetadataReader,
 	resourceClaims []v1.VirtualMachineInstanceResourceClaim,
 	claimRefName,
 	requestName string,
 ) (string, error) {
-	device, err := resolveDevice(basePath, resourceClaims, claimRefName, requestName)
+	device, err := resolveDevice(reader, resourceClaims, claimRefName, requestName)
 	if err != nil {
 		return "", err
 	}
@@ -74,14 +97,14 @@ func GetPCIAddressForClaim(
 }
 
 // GetMDevUUIDForClaim returns the mdev UUID for a device in the given claim and request.
-// It lazily reads the KEP-5304 metadata file at lookup time.
+// It reads the KEP-5304 metadata through reader at lookup time.
 func GetMDevUUIDForClaim(
-	basePath string,
+	reader MetadataReader,
 	resourceClaims []v1.VirtualMachineInstanceResourceClaim,
 	claimRefName,
 	requestName string,
 ) (string, error) {
-	device, err := resolveDevice(basePath, resourceClaims, claimRefName, requestName)
+	device, err := resolveDevice(reader, resourceClaims, claimRefName, requestName)
 	if err != nil {
 		return "", err
 	}
@@ -94,15 +117,15 @@ func GetMDevUUIDForClaim(
 	return "", fmt.Errorf("mdevUUID not found for claim %q request %q", claimRefName, requestName)
 }
 
-// resolveDevice finds and reads the metadata file for a specific claim ref and
-// request, returning the single device from that request.
+// resolveDevice reads the metadata for a claim ref and request and returns the
+// single device of that request.
 func resolveDevice(
-	basePath string,
+	reader MetadataReader,
 	resourceClaims []v1.VirtualMachineInstanceResourceClaim,
 	claimRefName,
 	requestName string,
 ) (*metadata.Device, error) {
-	md, err := resolveClaimMetadata(basePath, resourceClaims, claimRefName, requestName)
+	md, err := resolveClaimMetadata(reader, resourceClaims, claimRefName, requestName)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +153,11 @@ func resolveDevice(
 	)
 }
 
-// resolveClaimMetadata reads the metadata file for a claim ref + request pair.
-// Direct claims:   {base}/resourceclaims/{claimName}/{requestName}/{driverName}-metadata.json
-// Template claims: {base}/resourceclaimtemplates/{podClaimName}/{requestName}/{driverName}-metadata.json
+// resolveClaimMetadata reads the metadata for a claim ref + request pair.
+// Direct claims are read by their ResourceClaim name, template claims by their
+// pod-local claim name.
 func resolveClaimMetadata(
-	basePath string,
+	reader MetadataReader,
 	resourceClaims []v1.VirtualMachineInstanceResourceClaim,
 	claimRefName,
 	requestName string,
@@ -144,11 +167,25 @@ func resolveClaimMetadata(
 			continue
 		}
 		if rc.ResourceClaimName != nil && *rc.ResourceClaimName != "" {
-			return readMetadataFromDir(filepath.Join(basePath, resourceClaimsSubdir), *rc.ResourceClaimName, requestName)
+			return reader.ReadResourceClaimMetadata(*rc.ResourceClaimName, requestName)
 		}
-		return readMetadataFromDir(filepath.Join(basePath, resourceClaimTemplatesSubdir), rc.Name, requestName)
+		return reader.ReadResourceClaimTemplateMetadata(rc.Name, requestName)
 	}
 	return nil, fmt.Errorf("metadata not found for claim %q", claimRefName)
+}
+
+// readResourceClaimMetadata reads the metadata file of a directly referenced
+// ResourceClaim:
+// {basePath}/resourceclaims/{claimName}/{requestName}/{driverName}-metadata.json
+func readResourceClaimMetadata(basePath, claimName, requestName string) (*metadata.DeviceMetadata, error) {
+	return readMetadataFromDir(filepath.Join(basePath, resourceClaimsSubdir), claimName, requestName)
+}
+
+// readResourceClaimTemplateMetadata reads the metadata file of a claim created
+// from a ResourceClaimTemplate:
+// {basePath}/resourceclaimtemplates/{podClaimName}/{requestName}/{driverName}-metadata.json
+func readResourceClaimTemplateMetadata(basePath, podClaimName, requestName string) (*metadata.DeviceMetadata, error) {
+	return readMetadataFromDir(filepath.Join(basePath, resourceClaimTemplatesSubdir), podClaimName, requestName)
 }
 
 // readMetadataFromDir reads the single metadata file matching
