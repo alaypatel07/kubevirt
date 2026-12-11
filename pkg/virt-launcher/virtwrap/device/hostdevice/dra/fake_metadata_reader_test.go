@@ -22,8 +22,7 @@ import (
 	"fmt"
 
 	resourcev1 "k8s.io/api/resource/v1"
-
-	"kubevirt.io/kubevirt/pkg/dra/metadata"
+	"k8s.io/dynamic-resource-allocation/api/metadata"
 )
 
 // fakeMetadataReader serves one device per request of a directly referenced

@@ -25,11 +25,11 @@ import (
 	. "github.com/onsi/gomega"
 
 	resourcev1 "k8s.io/api/resource/v1"
+	"k8s.io/dynamic-resource-allocation/api/metadata"
 
 	v1 "kubevirt.io/api/core/v1"
 
 	"kubevirt.io/kubevirt/pkg/dra"
-	"kubevirt.io/kubevirt/pkg/dra/metadata"
 )
 
 type claimRequest struct {
@@ -169,7 +169,7 @@ var _ = Describe("DRA device metadata", func() {
 				_, err := getAttribute(directReader(md), directClaim("claim-ref", "claim"), "claim-ref", "gpu")
 				Expect(err).To(MatchError(ContainSubstring(expectedError)))
 			},
-			Entry("missing request", dra.GetPCIAddressForClaim, newMetadata("other"), `request "gpu" not found in metadata`),
+			Entry("missing request", dra.GetPCIAddressForClaim, newMetadata("other"), `request "gpu" not found in metadata for claim "claim-ref"`),
 			Entry("no devices", dra.GetPCIAddressForClaim, newMetadata("gpu"), `request "gpu" has no devices`),
 			Entry("multiple devices", dra.GetPCIAddressForClaim,
 				newMetadata("gpu", metadata.Device{}, metadata.Device{}), "count > 1 is not supported"),
