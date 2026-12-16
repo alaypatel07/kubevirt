@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	resourcev1 "k8s.io/api/resource/v1"
+
 	v1 "kubevirt.io/api/core/v1"
 	"kubevirt.io/client-go/log"
 
@@ -42,6 +44,15 @@ func IsGPUDRA(gpu v1.GPU) bool {
 func IsHostDeviceDRA(hd v1.HostDevice) bool {
 	return hd.DeviceName == "" && hd.ClaimRequest != nil
 }
+
+// Well-known attribute keys for device identification
+const (
+	// pciBusIDAttribute is the standard attribute for PCI device address (passthrough GPUs)
+	pciBusIDAttribute = resourcev1.QualifiedName("resource.kubernetes.io/pciBusID")
+	// mdevUUIDAttribute is the attribute for mediated device UUID (vGPUs)
+	// Note: This is not yet standardized under resource.kubernetes.io
+	mdevUUIDAttribute = resourcev1.QualifiedName("mdevUUID")
+)
 
 // KEP-5304 defines the in-container directory layout for DRA device metadata files.
 // See: kubernetes/enhancements#5304, k8s.io/dynamic-resource-allocation/api/metadata
@@ -96,7 +107,7 @@ func GetPCIAddressForClaim(
 		return "", err
 	}
 
-	if attr, ok := device.Attributes[metadata.PCIBusIDAttribute]; ok {
+	if attr, ok := device.Attributes[pciBusIDAttribute]; ok {
 		if attr.StringValue != nil && *attr.StringValue != "" {
 			return *attr.StringValue, nil
 		}
@@ -117,7 +128,7 @@ func GetMDevUUIDForClaim(
 		return "", err
 	}
 
-	if attr, ok := device.Attributes[metadata.MDevUUIDAttribute]; ok {
+	if attr, ok := device.Attributes[mdevUUIDAttribute]; ok {
 		if attr.StringValue != nil && *attr.StringValue != "" {
 			return *attr.StringValue, nil
 		}
